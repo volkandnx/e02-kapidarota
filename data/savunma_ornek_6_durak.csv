@@ -1,0 +1,8 @@
+order_no,customer,neighborhood,lat,lon,boxes,weight_kg,slot_start,slot_end
+D0,Menteşe Market Merkez Depo,Orhaniye,37.2153,28.3636,0,0,10:00,14:00
+C1,Müşteri-C1 (Kötekli),Kötekli,37.1680,28.3780,12,110,10:00,12:00
+C2,Müşteri-C2 (Kampüs),Kampüs Çevresi,37.1710,28.3680,14,130,10:00,12:00
+C3,Müşteri-C3 (Orhaniye),Orhaniye,37.2110,28.3660,10,95,10:00,12:00
+C4,Müşteri-C4 (Emirbeyazıt),Emirbeyazıt,37.2200,28.3710,15,140,12:00,14:00
+C5,Müşteri-C5 (Muslihittin),Muslihittin,37.2160,28.3510,11,105,12:00,14:00
+C6,Müşteri-C6 (Karamehmet),Karamehmet,37.2260,28.3600,13,120,12:00,14:00
