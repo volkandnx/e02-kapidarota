@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KapıdaRota – Menteşe Market Son Kilometre Teslimat ve Rotalama Sistemi</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Yan Menü -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-logo">KR</div>
+        <div>
+          <div class="brand-title">KapıdaRota</div>
+          <div class="brand-sub">Menteşe Market · E02</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="navList">
+        <a href="#dashboard" class="nav-item active" data-view="dashboard" data-roles="MANAGER,DISPATCHER">
+          <span>📊 Dashboard (8 KPI)</span><span class="badge badge-ab">A+B</span>
+        </a>
+        <a href="#customer" class="nav-item" data-view="customer" data-roles="CUSTOMER,MANAGER,DISPATCHER">
+          <span>🛒 Müşteri Sipariş & Takip</span><span class="badge badge-a">A</span>
+        </a>
+        <a href="#slots" class="nav-item" data-view="slots" data-roles="MANAGER,DISPATCHER">
+          <span>📅 Slot Yönetimi & Isı Haritası</span><span class="badge badge-a">A</span>
+        </a>
+        <a href="#fleet" class="nav-item" data-view="fleet" data-roles="MANAGER,DISPATCHER">
+          <span>🚐 Araç, Sürücü & Depo</span><span class="badge badge-a">A</span>
+        </a>
+        <a href="#distance" class="nav-item" data-view="distance" data-roles="MANAGER,DISPATCHER">
+          <span>📐 Mesafe Matrisi & OSRM</span><span class="badge badge-b">B</span>
+        </a>
+        <a href="#vrp" class="nav-item" data-view="vrp" data-roles="MANAGER,DISPATCHER">
+          <span>🧭 Rotalama Motoru (VRP)</span><span class="badge badge-b">B</span>
+        </a>
+        <a href="#map" class="nav-item" data-view="map" data-roles="MANAGER,DISPATCHER">
+          <span>🗺️ Harita & Rota Düzenleme</span><span class="badge badge-b">B</span>
+        </a>
+        <a href="#driver" class="nav-item" data-view="driver" data-roles="DRIVER,MANAGER,DISPATCHER">
+          <span>📱 Sürücü Mobil Ekranı</span><span class="badge badge-a">A</span>
+        </a>
+        <a href="#otif" class="nav-item" data-view="otif" data-roles="MANAGER,DISPATCHER">
+          <span>📈 Teslimat Performansı (OTIF)</span><span class="badge badge-a">A</span>
+        </a>
+        <a href="#scenarios" class="nav-item" data-view="scenarios" data-roles="MANAGER,DISPATCHER">
+          <span>🧪 Senaryo Analizi (4 Hafta)</span><span class="badge badge-ab">A+B</span>
+        </a>
+        <a href="#reports" class="nav-item" data-view="reports" data-roles="MANAGER,DISPATCHER">
+          <span>📑 Rapor Merkezi (1–5)</span><span class="badge badge-ab">A+B</span>
+        </a>
+        <a href="#settings" class="nav-item" data-view="settings" data-roles="MANAGER,DISPATCHER">
+          <span>⚙️ Ayarlar & Savunma CSV</span><span class="badge badge-ab">A+B</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div><strong>Volkan DENİZ</strong> · 241602005</div>
+        <div class="muted">BSM2501 Tedarik Zinciri ve Lojistik</div>
+      </div>
+    </aside>
+
+    <!-- Ana İçerik -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="btn-icon mobile-only" id="menuToggle">☰</button>
+          <h1 id="pageTitle">Dashboard – Operasyon Özeti</h1>
+        </div>
+        <div class="topbar-right">
+          <label class="role-switch-label" for="roleSwitcher">Aktif Rol:</label>
+          <select id="roleSwitcher" class="select-compact"></select>
+          <button class="btn btn-outline btn-sm" id="openLoginBtn">Giriş Yap</button>
+        </div>
+      </header>
+
+      <div id="toastArea" class="toast-area"></div>
+
+      <main class="content" id="mainContent">
+        <div class="loading-box">Sistem yükleniyor...</div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Giriş Modalı -->
+  <div class="modal hidden" id="loginModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>KapıdaRota Kullanıcı Girişi</h3>
+        <button class="btn-icon" id="closeLoginBtn">✕</button>
+      </div>
+      <form id="loginForm" class="form-stack">
+        <label>Kullanıcı Adı
+          <input type="text" id="loginUser" placeholder="yonetici / planlayici / surucu1 / musteri1" required />
+        </label>
+        <label>Şifre
+          <input type="password" id="loginPass" value="demo123" required />
+        </label>
+        <div class="muted small">Demo şifresi tüm roller için: <code>demo123</code></div>
+        <button type="submit" class="btn btn-primary">Giriş Yap</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
