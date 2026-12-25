@@ -323,7 +323,8 @@ def _assign_vehicles_to_raw_routes(
         if not fitting:
             fitting = [sorted_vehicles[0]]
 
-        chosen = min(fitting, key=lambda v: (vehicle_free_at[v.vehicle_id], v.capacity_boxes))
+        # Önce en erken müsait olan, eşitlikte Sürücü-01 (vehicle_id=1), Sürücü-02 (vehicle_id=2) sırasıyla ata
+        chosen = min(fitting, key=lambda v: (vehicle_free_at[v.vehicle_id], v.vehicle_id))
         dep_time = vehicle_free_at[chosen.vehicle_id]
         trip_no = vehicle_trips[chosen.vehicle_id] + 1
         include_fixed = trip_no == 1

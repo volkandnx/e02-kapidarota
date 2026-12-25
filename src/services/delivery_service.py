@@ -291,12 +291,24 @@ def record_delivery_event(
         conn.close()
 
 
-def get_customer_orders_with_eta(conn: sqlite3.Connection, customer_id: int) -> List[Dict[str, object]]:
-    """Müşterinin kendi siparişlerini ve [Bonus] sürücü yolda tahmini varış bildirimini döndürür."""
+def get_customer_orders_with_eta(
+    conn: sqlite3.Connection,
+    customer_id: Optional[int] = None,
+    order_date: Optional[str] = None,
+) -> List[Dict[str, object]]:
+    """Müşterinin kendi siparişlerini (veya Yönetici/Dispeçer için günün tüm siparişlerini) ve ETA bildirimini döndürür."""
+    if customer_id is not None:
+        where_sql = "WHERE o.customer_id = ?"
+        where_arg: object = customer_id
+    else:
+        where_sql = "WHERE o.order_date = ?"
+        where_arg = order_date or conn.execute("SELECT MAX(slot_date) FROM time_slots").fetchone()[0]
+
     rows = conn.execute(
-        """
+        f"""
         SELECT o.id, o.order_no, o.order_date, o.total_boxes, o.total_weight_kg,
                o.basket_amount_tl, o.slot_fee_tl, o.status, o.created_at,
+               c.alias_name AS customer_name,
                ts.slot_label, ts.start_min, ts.end_min,
                a.neighborhood, a.street_label,
                rs.stop_sequence, rs.planned_arrival_min,
@@ -304,6 +316,7 @@ def get_customer_orders_with_eta(conn: sqlite3.Connection, customer_id: int) -> 
                de.outcome AS last_outcome, de.actual_arrival_min,
                de.proof_signature_svg, de.failure_reason, de.rescheduled_order_id
         FROM orders o
+        JOIN customers c ON c.id = o.customer_id
         JOIN time_slots ts ON ts.id = o.time_slot_id
         JOIN addresses a ON a.id = o.address_id
         LEFT JOIN route_stops rs ON rs.id = (
@@ -320,11 +333,11 @@ def get_customer_orders_with_eta(conn: sqlite3.Connection, customer_id: int) -> 
         LEFT JOIN delivery_events de ON de.id = (
             SELECT MAX(id) FROM delivery_events WHERE order_id = o.id
         )
-        WHERE o.customer_id = ?
+        {where_sql}
         ORDER BY o.order_date DESC, o.id DESC
         LIMIT 30
         """,
-        (customer_id,),
+        (where_arg,),
     ).fetchall()
 
     result = []
@@ -340,6 +353,7 @@ def get_customer_orders_with_eta(conn: sqlite3.Connection, customer_id: int) -> 
             {
                 "id": r["id"],
                 "order_no": r["order_no"],
+                "customer_name": r["customer_name"],
                 "order_date": r["order_date"],
                 "slot_label": r["slot_label"],
                 "neighborhood": r["neighborhood"],

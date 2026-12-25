@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import concurrent.futures
 import csv
+import datetime
 import io
 import json
 import secrets
+import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -16,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from data.seed_generator import persist_solution
+from data.seed_generator import SLOTS_SPEC, generate_seed_database, persist_solution
 from src.data.db import (
     PROJECT_ROOT,
     db_session,
@@ -116,6 +118,7 @@ class OrderItemIn(BaseModel):
 
 class CreateOrderRequest(BaseModel):
     address_id: Optional[int] = None
+    custom_customer_name: Optional[str] = None
     custom_neighborhood: Optional[str] = None
     custom_street: Optional[str] = None
     custom_lat: Optional[float] = None
@@ -393,7 +396,11 @@ def api_customer_catalog(
                 }
             )
         depot = dict(conn.execute("SELECT * FROM depots ORDER BY id ASC LIMIT 1").fetchone())
-        orders = get_customer_orders_with_eta(conn, customer_id)
+        orders = get_customer_orders_with_eta(
+            conn,
+            customer_id=customer_id if user["role"] == "CUSTOMER" else None,
+            order_date=slot_date,
+        )
         return {
             "customer_id": customer_id,
             "slot_date": slot_date,
@@ -414,7 +421,24 @@ def api_create_order(
     customer_id = user.get("linked_customer_id") or 1
     address_id = req.address_id
 
-    if not address_id:
+    if req.custom_customer_name and req.custom_customer_name.strip():
+        with db_session() as conn:
+            next_c = int(conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM customers").fetchone()[0])
+            c_cur = conn.execute(
+                "INSERT INTO customers (code, alias_name, segment) VALUES (?, ?, 'STANDART')",
+                (f"OZEL-{next_c:04d}", req.custom_customer_name.strip()),
+            )
+            customer_id = int(c_cur.lastrowid)
+            lat = req.custom_lat if req.custom_lat is not None else 37.1695
+            lon = req.custom_lon if req.custom_lon is not None else 28.3765
+            nh = req.custom_neighborhood or "Kötekli"
+            st = req.custom_street or f"{nh} Mah. (Özel Konum)"
+            a_cur = conn.execute(
+                "INSERT INTO addresses (customer_id, neighborhood, street_label, lat, lon, is_default) VALUES (?, ?, ?, ?, ?, 1)",
+                (customer_id, nh, st, lat, lon),
+            )
+            address_id = int(a_cur.lastrowid)
+    elif not address_id:
         if req.custom_lat is None or req.custom_lon is None:
             raise HTTPException(status_code=400, detail="Kayıtlı bir adres seçin veya haritadan konum işaretleyin.")
         with db_session() as conn:
@@ -554,25 +578,28 @@ def api_fleet() -> Dict[str, Any]:
 @app.post("/api/vehicles")
 def api_add_vehicle(req: VehicleIn, session_token: Optional[str] = Cookie(default=None)) -> Dict[str, Any]:
     require_roles(get_current_user(session_token), ("MANAGER", "DISPATCHER"))
-    with db_session() as conn:
-        cur = conn.execute(
-            """
-            INSERT INTO vehicles (plate_code, model_label, capacity_boxes, capacity_weight_kg,
-                                  cost_per_km, daily_fixed_cost, is_refrigerated, is_active)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                req.plate_code.strip(),
-                req.model_label.strip(),
-                req.capacity_boxes,
-                req.capacity_weight_kg,
-                req.cost_per_km,
-                req.daily_fixed_cost,
-                req.is_refrigerated,
-                req.is_active,
-            ),
-        )
-        return {"ok": True, "id": int(cur.lastrowid)}
+    try:
+        with db_session() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO vehicles (plate_code, model_label, capacity_boxes, capacity_weight_kg,
+                                      cost_per_km, daily_fixed_cost, is_refrigerated, is_active)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    req.plate_code.strip(),
+                    req.model_label.strip(),
+                    req.capacity_boxes,
+                    req.capacity_weight_kg,
+                    req.cost_per_km,
+                    req.daily_fixed_cost,
+                    req.is_refrigerated,
+                    req.is_active,
+                ),
+            )
+            return {"ok": True, "id": int(cur.lastrowid)}
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=400, detail="Bu araç plakası zaten kayıtlı veya değerler geçersiz.")
 
 
 @app.put("/api/vehicles/{vehicle_id}")
@@ -604,15 +631,18 @@ def api_update_vehicle(vehicle_id: int, req: VehicleIn, session_token: Optional[
 @app.post("/api/drivers")
 def api_add_driver(req: DriverIn, session_token: Optional[str] = Cookie(default=None)) -> Dict[str, Any]:
     require_roles(get_current_user(session_token), ("MANAGER", "DISPATCHER"))
-    with db_session() as conn:
-        cur = conn.execute(
-            """
-            INSERT INTO drivers (code, alias_name, hourly_wage, shift_type, assigned_vehicle_id, is_active)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (req.code.strip(), req.alias_name.strip(), req.hourly_wage, req.shift_type, req.assigned_vehicle_id, req.is_active),
-        )
-        return {"ok": True, "id": int(cur.lastrowid)}
+    try:
+        with db_session() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO drivers (code, alias_name, hourly_wage, shift_type, assigned_vehicle_id, is_active)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (req.code.strip(), req.alias_name.strip(), req.hourly_wage, req.shift_type, req.assigned_vehicle_id, req.is_active),
+            )
+            return {"ok": True, "id": int(cur.lastrowid)}
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=400, detail="Bu sürücü kodu zaten kayıtlı veya vardiya bilgisi geçersiz.")
 
 
 @app.put("/api/depots/{depot_id}")
@@ -827,7 +857,10 @@ def api_run_vrp(req: RunVRPRequest, session_token: Optional[str] = Cookie(defaul
 def api_list_plans(plan_date: Optional[str] = None, wave_label: Optional[str] = None) -> Dict[str, Any]:
     with db_session() as conn:
         if not plan_date:
-            plan_date = conn.execute("SELECT MAX(plan_date) FROM route_plans").fetchone()[0]
+            plan_date = (
+                conn.execute("SELECT MAX(plan_date) FROM route_plans").fetchone()[0]
+                or conn.execute("SELECT MAX(slot_date) FROM time_slots").fetchone()[0]
+            )
         where = ["plan_date = ?"]
         qparams: List[Any] = [plan_date]
         if wave_label and wave_label != "ALL":
@@ -920,7 +953,21 @@ def api_approve_plan(plan_id: int, session_token: Optional[str] = Cookie(default
             """,
             (plan_id,),
         )
-        return {"ok": True, "approved_plan_id": plan_id}
+        assigned = [
+            f"{r['alias_name']} ({r['plate_code']} · {r['total_stops']} durak)"
+            for r in conn.execute(
+                """
+                SELECT d.alias_name, v.plate_code, r.total_stops
+                FROM routes r
+                JOIN drivers d ON d.id = r.driver_id
+                JOIN vehicles v ON v.id = r.vehicle_id
+                WHERE r.route_plan_id = ?
+                ORDER BY r.route_index ASC
+                """,
+                (plan_id,),
+            ).fetchall()
+        ]
+        return {"ok": True, "approved_plan_id": plan_id, "assigned_drivers": assigned}
 
 
 def _recalculate_single_route_in_db(conn, route_id: int, params: Dict[str, float]) -> Dict[str, Any]:
@@ -1179,7 +1226,10 @@ def api_driver_my_route(
 
     with db_session() as conn:
         if not plan_date:
-            plan_date = conn.execute("SELECT MAX(plan_date) FROM route_plans WHERE is_approved = 1").fetchone()[0]
+            plan_date = (
+                conn.execute("SELECT MAX(plan_date) FROM route_plans WHERE is_approved = 1").fetchone()[0]
+                or conn.execute("SELECT MAX(slot_date) FROM time_slots").fetchone()[0]
+            )
         if user["role"] != "DRIVER" and driver_id_override is None:
             active_drv = conn.execute(
                 """
@@ -1249,11 +1299,16 @@ def api_driver_my_route(
             if user["role"] != "DRIVER"
             else [driver]
         )
+        has_draft_plans = (
+            int(conn.execute("SELECT COUNT(*) FROM route_plans WHERE plan_date = ? AND is_approved = 0", (plan_date,)).fetchone()[0])
+            > 0
+        )
         return {
             "plan_date": plan_date,
             "driver": driver,
             "all_drivers": all_drivers,
             "routes": routes_data,
+            "has_draft_plans": has_draft_plans,
             "failure_reasons": [{"code": k, "label": v} for k, v in FAILURE_REASONS],
         }
 
@@ -1265,7 +1320,15 @@ def api_driver_deliver(
 ) -> Dict[str, Any]:
     user = get_current_user(session_token)
     require_roles(user, ("DRIVER", "DISPATCHER", "MANAGER"))
-    driver_id = int(user["linked_driver_id"]) if user["role"] == "DRIVER" else 1
+    if user["role"] == "DRIVER":
+        driver_id = int(user["linked_driver_id"])
+    else:
+        with db_session() as conn:
+            row = conn.execute(
+                "SELECT r.driver_id FROM route_stops rs JOIN routes r ON r.id = rs.route_id WHERE rs.order_id = ? ORDER BY rs.id DESC LIMIT 1",
+                (req.order_id,),
+            ).fetchone()
+            driver_id = int(row["driver_id"]) if row else 1
     try:
         res = record_delivery_event(
             get_db_path(),
@@ -1332,7 +1395,10 @@ def api_run_scenarios(req: ScenarioRequest) -> Dict[str, Any]:
 
 def _build_report_rows(conn, report_no: int, plan_date: Optional[str] = None) -> tuple[str, List[str], List[Dict[str, Any]]]:
     if not plan_date:
-        plan_date = conn.execute("SELECT MAX(plan_date) FROM route_plans").fetchone()[0]
+        plan_date = (
+            conn.execute("SELECT MAX(plan_date) FROM route_plans").fetchone()[0]
+            or conn.execute("SELECT MAX(slot_date) FROM time_slots").fetchone()[0]
+        )
 
     if report_no == 1:
         # Rapor 1: Günlük Rota Planı (Sürücüye verilecek biçimde) [Öğrenci B]
@@ -1530,6 +1596,45 @@ def api_update_parameters(req: ParametersUpdateRequest, session_token: Optional[
         for key, val in req.updates.items():
             conn.execute("UPDATE system_parameters SET value = ? WHERE key = ?", (float(val), key))
         return {"ok": True, "updated": len(req.updates)}
+
+
+@app.post("/api/system/reset-empty")
+def api_system_reset_empty(session_token: Optional[str] = Cookie(default=None)) -> Dict[str, Any]:
+    """Boş Mod: Tüm siparişleri, rotaları ve teslimatları temizler; 0 sipariş ve bugünün 5 boş slotu ile sıfırdan başlar."""
+    require_roles(get_current_user(session_token), ("MANAGER", "DISPATCHER"))
+    today_str = datetime.date(2026, 12, 23).isoformat()
+    with db_session() as conn:
+        conn.execute("DELETE FROM delivery_events")
+        conn.execute("DELETE FROM route_stops")
+        conn.execute("DELETE FROM routes")
+        conn.execute("DELETE FROM route_plans")
+        conn.execute("DELETE FROM order_lines")
+        conn.execute("DELETE FROM orders")
+        conn.execute("DELETE FROM distance_matrix")
+        conn.execute("DELETE FROM time_slots")
+        conn.execute("DELETE FROM addresses WHERE customer_id > 2")
+        conn.execute("DELETE FROM customers WHERE id > 2")
+        for slabel, wlabel, smin, emin, cap, padj, _w in SLOTS_SPEC:
+            conn.execute(
+                """
+                INSERT INTO time_slots (slot_date, slot_label, wave_label, start_min, end_min, capacity, reserved_count, price_adjustment_tl, is_closed)
+                VALUES (?, ?, ?, ?, ?, ?, 0, ?, 0)
+                """,
+                (today_str, slabel, wlabel, smin, emin, cap, padj),
+            )
+    return {"ok": True, "message": "Boş Mod aktif! Tüm eski sipariş ve rotalar temizlendi; şimdi müşterileri tek tek ekleyebilirsin."}
+
+
+@app.post("/api/system/restore-demo")
+def api_system_restore_demo(session_token: Optional[str] = Cookie(default=None)) -> Dict[str, Any]:
+    """4 haftalık sentetik Muğla veri setini tek tıkla geri yükler."""
+    require_roles(get_current_user(session_token), ("MANAGER", "DISPATCHER"))
+    stats = generate_seed_database(get_db_path())
+    return {
+        "ok": True,
+        "message": f"4 haftalık örnek veri geri yüklendi ({stats['orders']} sipariş, {stats['delivery_events']} teslimat).",
+        "stats": stats,
+    }
 
 
 @app.get("/api/csv/sample")

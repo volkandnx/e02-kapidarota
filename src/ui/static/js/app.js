@@ -67,6 +67,11 @@ function applyRoleNav() {
     const allowed = (el.dataset.roles || "").split(",");
     el.classList.toggle("hidden", !allowed.includes(role));
   });
+  const canManage = ["MANAGER", "DISPATCHER"].includes(role);
+  const rb = document.getElementById("resetEmptyBtn");
+  const db = document.getElementById("restoreDemoBtn");
+  if (rb) rb.style.display = canManage ? "inline-flex" : "none";
+  if (db) db.style.display = canManage ? "inline-flex" : "none";
 }
 
 function getAllowedDefaultView(role) {
@@ -225,16 +230,21 @@ async function renderDashboard(root) {
   );
 
   const reasons = data.failure_reasons_7d || [];
-  state.activeCharts.push(
-    new Chart(document.getElementById("dashFailChart"), {
-      type: "doughnut",
-      data: {
-        labels: reasons.map((r) => r.reason),
-        datasets: [{ data: reasons.map((r) => r.count), backgroundColor: ["#dc2626", "#f59e0b", "#2563eb", "#7c3aed", "#0891b2"] }],
-      },
-      options: { responsive: true, maintainAspectRatio: false },
-    })
-  );
+  if (reasons.length) {
+    state.activeCharts.push(
+      new Chart(document.getElementById("dashFailChart"), {
+        type: "doughnut",
+        data: {
+          labels: reasons.map((r) => r.reason),
+          datasets: [{ data: reasons.map((r) => r.count), backgroundColor: ["#dc2626", "#f59e0b", "#2563eb", "#7c3aed", "#0891b2"] }],
+        },
+        options: { responsive: true, maintainAspectRatio: false },
+      })
+    );
+  } else {
+    document.getElementById("dashFailChart").parentElement.innerHTML =
+      `<div class="alert alert-info" style="margin-top:80px;text-align:center">Son 7 günde kayıtlı başarısız teslimat bulunmuyor.</div>`;
+  }
 }
 
 function buildHeatmapTableHtml(hm) {
@@ -294,6 +304,22 @@ async function renderCustomer(root) {
       <div class="card">
         <div class="card-header"><h3 class="card-title">2. Teslimat Adresi & Zaman Dilimi (Slot)</h3></div>
         <div class="form-stack">
+          ${state.user.role !== "CUSTOMER" ? `
+          <div class="form-row">
+            <label>Yeni Müşteri Adı (İsteğe bağlı – boş bırakırsan kayıtlı müşteri kullanılır)
+              <input id="custCustomName" placeholder="ör. Müşteri-1 Kötekli" />
+            </label>
+            <label>Mahalle
+              <select id="custCustomNh">
+                <option value="Kötekli">Kötekli</option>
+                <option value="Kampüs Çevresi">Kampüs Çevresi</option>
+                <option value="Orhaniye">Orhaniye</option>
+                <option value="Emirbeyazıt">Emirbeyazıt</option>
+                <option value="Muslihittin">Muslihittin</option>
+                <option value="Karamehmet">Karamehmet</option>
+              </select>
+            </label>
+          </div>` : ""}
           <label>Kayıtlı Adres Seçin (veya aşağıda haritaya tıklayarak yeni konum belirleyin)
             <select id="custAddrSelect">
               ${data.addresses.map((a) => `<option value="${a.id}">${a.neighborhood} – ${a.street_label} (${a.lat.toFixed(4)}, ${a.lon.toFixed(4)})</option>`).join("")}
@@ -333,11 +359,12 @@ async function renderCustomer(root) {
       `).join("")}
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Sipariş No</th><th>Tarih / Slot</th><th>Adres</th><th>Yük</th><th>Tutar</th><th>Durum</th><th>Tahmini / Gerçek Varış</th></tr></thead>
+          <thead><tr><th>Sipariş No</th><th>Müşteri</th><th>Tarih / Slot</th><th>Adres</th><th>Yük</th><th>Tutar</th><th>Durum</th><th>Tahmini / Gerçek Varış</th></tr></thead>
           <tbody>
-            ${data.orders.map((o) => `
+            ${!data.orders.length ? `<tr><td colspan="8" class="muted" style="text-align:center;padding:16px">Henüz sipariş bulunmuyor. Yukarıdan ürün ve slot seçerek ilk siparişi oluşturabilirsiniz.</td></tr>` : data.orders.map((o) => `
               <tr>
                 <td><strong>${o.order_no}</strong></td>
+                <td>${o.customer_name || "-"}</td>
                 <td>${o.order_date} · ${o.slot_label}</td>
                 <td>${o.neighborhood} (${o.street_label})</td>
                 <td>${o.total_boxes} koli / ${o.total_weight_kg} kg</td>
@@ -395,11 +422,20 @@ async function renderCustomer(root) {
     const items = Object.entries(basket).filter(([, q]) => q > 0).map(([pid, q]) => ({ product_id: Number(pid), quantity: q }));
     if (!items.length) { toast("Sepete en az bir ürün ekleyin."); return; }
     const addrVal = document.getElementById("custAddrSelect").value;
+    const customNameInp = document.getElementById("custCustomName");
+    const customNhInp = document.getElementById("custCustomNh");
     const payload = { time_slot_id: selectedSlotId, items };
-    if (addrVal === "CUSTOM" && customPoint) {
+    if (customNameInp && customNameInp.value.trim()) {
+      payload.custom_customer_name = customNameInp.value.trim();
+      payload.custom_neighborhood = customNhInp ? customNhInp.value : "Kötekli";
+      if (customPoint) {
+        payload.custom_lat = customPoint.lat;
+        payload.custom_lon = customPoint.lng;
+      }
+    } else if (addrVal === "CUSTOM" && customPoint) {
       payload.custom_lat = customPoint.lat;
       payload.custom_lon = customPoint.lng;
-      payload.custom_neighborhood = customPoint.lat < 37.185 ? "Kötekli" : "Orhaniye";
+      payload.custom_neighborhood = customNhInp ? customNhInp.value : (customPoint.lat < 37.185 ? "Kötekli" : "Orhaniye");
       payload.custom_street = "Haritadan İşaretlenen Konum";
     } else {
       payload.address_id = Number(addrVal);
@@ -643,8 +679,8 @@ async function renderFleet(root) {
 }
 
 /* ==================== 5. MESAFE MATRİSİ & OSRM [Öğrenci B] ==================== */
-async function renderDistance(root) {
-  const data = await api("/api/distance-matrix?wave_label=SABAH&limit=10");
+async function renderDistance(root, wave = "SABAH") {
+  const data = await api(`/api/distance-matrix?wave_label=${wave}&limit=10`);
 
   root.innerHTML = `
     <div class="card">
@@ -652,9 +688,9 @@ async function renderDistance(root) {
         <h3 class="card-title">Haversine × Yol Dolanma Katsayısı (k = ${data.detour_factor}) Mesafe ve Süre Matrisi</h3>
         <div class="toolbar" style="margin:0">
           <select id="dmWave">
-            <option value="SABAH">Sabah Dalgası</option>
-            <option value="OGLE">Öğle Dalgası</option>
-            <option value="AKSAM">Akşam Dalgası</option>
+            <option value="SABAH" ${wave === "SABAH" ? "selected" : ""}>Sabah Dalgası</option>
+            <option value="OGLE" ${wave === "OGLE" ? "selected" : ""}>Öğle Dalgası</option>
+            <option value="AKSAM" ${wave === "AKSAM" ? "selected" : ""}>Akşam Dalgası</option>
           </select>
           <button class="btn btn-primary btn-sm" id="dmReloadBtn">Matrisi Yenile</button>
           <button class="btn btn-accent btn-sm" id="osrmBtn">🛣️ Bonus: OSRM Karşılaştır</button>
@@ -680,8 +716,8 @@ async function renderDistance(root) {
 
   document.getElementById("dmReloadBtn").addEventListener("click", async () => {
     const w = document.getElementById("dmWave").value;
-    const nd = await api(`/api/distance-matrix?wave_label=${w}&limit=10`);
-    toast(`${w} dalgası (${nd.speed_kmh} km/sa) mesafe matrisi güncellendi.`);
+    await renderDistance(root, w);
+    toast(`${w} dalgası mesafe matrisi güncellendi.`);
   });
 
   document.getElementById("osrmBtn").addEventListener("click", async () => {
@@ -833,8 +869,9 @@ function bindPlanButtons(root) {
   });
   root.querySelectorAll(".approve-plan-btn").forEach((b) => {
     b.addEventListener("click", async () => {
-      await api(`/api/vrp/plans/${b.dataset.pid}/approve`, { method: "POST" });
-      toast(`Rota planı #${b.dataset.pid} onaylandı ve sürücülere aktarıldı.`);
+      const res = await api(`/api/vrp/plans/${b.dataset.pid}/approve`, { method: "POST" });
+      const info = (res.assigned_drivers || []).join(", ");
+      toast(info ? `Plan #${b.dataset.pid} onaylandı ve gönderildi: ${info}` : `Rota planı #${b.dataset.pid} onaylandı.`);
       await renderVRP(root);
     });
   });
@@ -861,6 +898,7 @@ async function renderRouteMap(root) {
         <span class="pill pill-blue">Toplam: ${Number(detail.plan.total_km).toFixed(2)} km</span>
         <span class="pill pill-green">Maliyet: ${fmtTL(detail.plan.total_cost_tl)}</span>
         <span class="pill ${detail.plan.tw_violations > 0 ? "pill-red" : "pill-green"}">ZP İhlali: ${detail.plan.tw_violations}</span>
+        <button class="btn btn-primary btn-sm" id="mapApproveBtn">${detail.plan.is_approved ? "✅ Onaylı Plan" : "Planı Onayla ve Sürücüye Gönder"}</button>
       </div>
     </div>
 
@@ -941,6 +979,13 @@ async function renderRouteMap(root) {
     renderRouteMap(root);
   });
 
+  document.getElementById("mapApproveBtn").addEventListener("click", async () => {
+    const res = await api(`/api/vrp/plans/${pid}/approve`, { method: "POST" });
+    const info = (res.assigned_drivers || []).join(", ");
+    toast(info ? `Plan #${pid} onaylandı ve gönderildi: ${info}` : `Plan #${pid} onaylandı.`);
+    await renderRouteMap(root);
+  });
+
   document.getElementById("moveStopBtn").addEventListener("click", async () => {
     const [oid, srcRid] = document.getElementById("moveStopSel").value.split("|").map(Number);
     const tgtRid = Number(document.getElementById("moveTargetRoute").value);
@@ -981,7 +1026,7 @@ async function renderDriver(root, driverIdOverride = null) {
         <div class="small" style="opacity:0.9">Tarih: ${data.plan_date} · Toplam Rota: ${data.routes.length}</div>
       </div>
 
-      ${!data.routes.length ? `<div class="alert alert-info">Bugün için atanmış onaylı rota bulunmuyor.</div>` : ""}
+      ${!data.routes.length ? `<div class="alert alert-warn">${data.has_draft_plans ? "Taslak rota planı var ama henüz onaylanmadı! Önce <strong>Rotalama Motoru</strong> veya <strong>Harita</strong> ekranından <em>'Planı Onayla'</em> butonuna basın." : "Bugün için bu sürücüye atanmış onaylı rota bulunmuyor."}</div>` : ""}
       ${data.routes.map((r) => `
         <div class="card">
           <div class="card-header">
@@ -1189,6 +1234,7 @@ async function renderScenarios(root) {
 
     out.innerHTML = `
       <div class="alert alert-success"><strong>Karar Destek Önerisi:</strong> ${data.recommendation}</div>
+      ${!data.fleet_scenarios.length ? "" : `
       <div class="grid-2">
         <div>
           <h4>1. Filo Büyüklüğü Karşılaştırması (4–8 Araç)</h4>
@@ -1233,29 +1279,32 @@ async function renderScenarios(root) {
           </tbody>
         </table>
       </div>
+      `}
     `;
 
     cleanupVisuals();
-    state.activeCharts.push(
-      new Chart(document.getElementById("scFleetChart"), {
-        type: "bar",
-        data: {
-          labels: data.fleet_scenarios.map((f) => `${f.fleet_size} Araç`),
-          datasets: [
-            { label: "Sipariş Başı Maliyet (TL)", data: data.fleet_scenarios.map((f) => f.cost_per_order_tl), backgroundColor: "#0f766e", yAxisID: "y" },
-            { label: "ZP İhlali (Adet)", data: data.fleet_scenarios.map((f) => f.tw_violations), backgroundColor: "#dc2626", yAxisID: "y1" },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          scales: {
-            y: { position: "left", title: { display: true, text: "TL / Sipariş" } },
-            y1: { position: "right", grid: { drawOnChartArea: false }, title: { display: true, text: "İhlal Sayısı" } },
+    if (data.fleet_scenarios.length) {
+      state.activeCharts.push(
+        new Chart(document.getElementById("scFleetChart"), {
+          type: "bar",
+          data: {
+            labels: data.fleet_scenarios.map((f) => `${f.fleet_size} Araç`),
+            datasets: [
+              { label: "Sipariş Başı Maliyet (TL)", data: data.fleet_scenarios.map((f) => f.cost_per_order_tl), backgroundColor: "#0f766e", yAxisID: "y" },
+              { label: "ZP İhlali (Adet)", data: data.fleet_scenarios.map((f) => f.tw_violations), backgroundColor: "#dc2626", yAxisID: "y1" },
+            ],
           },
-        },
-      })
-    );
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+              y: { position: "left", title: { display: true, text: "TL / Sipariş" } },
+              y1: { position: "right", grid: { drawOnChartArea: false }, title: { display: true, text: "İhlal Sayısı" } },
+            },
+          },
+        })
+      );
+    }
   }
 
   document.getElementById("runScBtn").addEventListener("click", execScenario);
@@ -1412,6 +1461,25 @@ document.addEventListener("DOMContentLoaded", async () => {
     applyRoleNav();
     toast(`Aktif kullanıcı: ${state.user.full_name} (${state.user.role})`);
     navigate(getAllowedDefaultView(state.user.role));
+  });
+
+  document.getElementById("resetEmptyBtn").addEventListener("click", async () => {
+    try {
+      const res = await api("/api/system/reset-empty", { method: "POST" });
+      state.selectedPlanId = null;
+      toast(res.message);
+      await navigate("customer");
+    } catch (e) { toast(e.message); }
+  });
+
+  document.getElementById("restoreDemoBtn").addEventListener("click", async () => {
+    try {
+      toast("4 haftalık örnek veri geri yükleniyor...");
+      const res = await api("/api/system/restore-demo", { method: "POST" });
+      state.selectedPlanId = null;
+      toast(res.message);
+      await navigate("dashboard");
+    } catch (e) { toast(e.message); }
   });
 
   document.getElementById("menuToggle").addEventListener("click", () => {

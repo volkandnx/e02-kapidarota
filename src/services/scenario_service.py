@@ -78,6 +78,8 @@ def _load_historical_waves(
     ]
 
     max_date = conn.execute("SELECT MAX(order_date) FROM orders").fetchone()[0]
+    if not max_date:
+        return depot, vehicles, {}
     order_rows = conn.execute(
         """
         SELECT o.id, o.order_no, o.order_date, o.total_boxes, o.total_weight_kg,
@@ -93,6 +95,22 @@ def _load_historical_waves(
         """,
         (max_date, max_date, f"-{lookback_days} days"),
     ).fetchall()
+    # Eğer yalnızca bugünün siparişleri varsa (Boş Mod'da yeni eklendiyse) bugünü de dahil et
+    if not order_rows:
+        order_rows = conn.execute(
+            """
+            SELECT o.id, o.order_no, o.order_date, o.total_boxes, o.total_weight_kg,
+                   ts.wave_label, ts.slot_label, ts.start_min, ts.end_min,
+                   a.lat, a.lon, a.neighborhood, c.alias_name
+            FROM orders o
+            JOIN time_slots ts ON ts.id = o.time_slot_id
+            JOIN addresses a ON a.id = o.address_id
+            JOIN customers c ON c.id = o.customer_id
+            WHERE o.order_date = ?
+            ORDER BY ts.start_min ASC, o.id ASC
+            """,
+            (max_date,),
+        ).fetchall()
 
     waves: Dict[Tuple[str, str], List[StopInput]] = {}
     for r in order_rows:
@@ -263,6 +281,15 @@ def run_scenario_analysis(
     )
 
     depot, base_vehicles, waves = _load_historical_waves(conn, lookback_days=lookback_days)
+    if not waves:
+        return {
+            "lookback_days": lookback_days,
+            "evening_shift_rate": shift_rate,
+            "evening_surcharge_tl": surcharge,
+            "fleet_scenarios": [],
+            "slot_policy_scenarios": [],
+            "recommendation": "Henüz sipariş verisi yok (Boş Mod). Senaryo analizi için önce Müşteri ekranından sipariş ekleyin veya üstteki 'Örnek Veri' butonuna basarak 4 haftalık veriyi yükleyin.",
+        }
 
     # 1) Filo Büyüklüğü Senaryoları (4, 5, 6, 7, 8 araç)
     fleet_results: List[Dict[str, object]] = []
